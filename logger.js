@@ -1,18 +1,23 @@
+"use strict";
+
 const logs = [];
+const MAX_LOGS = 300;
 
-function addLog(message) {
-  const time = new Date().toLocaleTimeString();
-  const formatted = `[${time}] ${message}`;
+function addLog(...parts) {
+  const message = parts.map((part) => {
+    if (part instanceof Error) return part.stack || part.message;
+    if (typeof part === "string") return part;
+    try { return JSON.stringify(part); } catch { return String(part); }
+  }).join(" ");
 
-  console.log(formatted); // still goes to Render logs
-
+  const formatted = `[${new Date().toLocaleTimeString()}] ${message}`;
+  console.log(formatted);
   logs.push(formatted);
-
-  if (logs.length > 300) logs.shift();
+  if (logs.length > MAX_LOGS) logs.shift();
 }
 
 function getLogs() {
-  return logs;
+  return [...logs];
 }
 
 module.exports = { addLog, getLogs };

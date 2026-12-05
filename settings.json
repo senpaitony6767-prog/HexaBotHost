@@ -1,14 +1,14 @@
 {
-  "name": "HEXA BOT",
+  "name": "AFK Bot",
   "bot-account": {
     "username": "SoloCloudHosting",
     "password": "",
     "type": "offline"
   },
   "server": {
-    "ip": "hexasmpv1.free.enzonic.com",
-    "port": 25523,
-    "version": "1.21.11",
+    "ip": "solocloud.site",
+    "port": 25565,
+    "version": "1.20.1",
     "try-creative": false
   },
   "position": {
@@ -19,7 +19,7 @@
   },
   "utils": {
     "auto-auth": {
-      "enabled": false,
+      "enabled": true,
       "password": "SoloPlayz"
     },
     "anti-afk": {

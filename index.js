@@ -14,6 +14,25 @@ const https = require("https");
 // ============================================================
 const app = express();
 app.use(express.json());
+
+// Optional HTTP Basic Auth for public hosting dashboards.
+// Set DASHBOARD_PASSWORD (and optionally DASHBOARD_USER) in the host's secrets.
+const dashboardPassword = process.env.DASHBOARD_PASSWORD;
+const dashboardUser = process.env.DASHBOARD_USER || "admin";
+if (dashboardPassword) {
+  app.use((req, res, next) => {
+    const header = req.headers.authorization || "";
+    const encoded = header.startsWith("Basic ") ? header.slice(6) : "";
+    let supplied = "";
+    try { supplied = Buffer.from(encoded, "base64").toString("utf8"); } catch (_) {}
+    const separator = supplied.indexOf(":");
+    const user = separator >= 0 ? supplied.slice(0, separator) : "";
+    const pass = separator >= 0 ? supplied.slice(separator + 1) : "";
+    if (user === dashboardUser && pass === dashboardPassword) return next();
+    res.set("WWW-Authenticate", 'Basic realm="Minecraft Bot Dashboard"');
+    return res.status(401).send("Dashboard login required.");
+  });
+}
 const PORT = process.env.PORT || 5000;
 
 // Bot state tracking
@@ -42,7 +61,7 @@ app.get('/', (req, res) => {
 
           body {
             font-family: 'Inter', -apple-system, sans-serif;
-            background: #0d1117;
+            background: radial-gradient(ellipse at 15% 0%, #172554 0%, transparent 42%), radial-gradient(ellipse at 100% 100%, #123329 0%, transparent 38%), #080d18;
             color: #e6edf3;
             display: flex;
             justify-content: center;
@@ -52,7 +71,13 @@ app.get('/', (req, res) => {
             padding: 24px;
           }
 
-          main { width: 100%; max-width: 400px; }
+          main { width: 100%; max-width: 520px; }
+          header h1 { letter-spacing: -1px; }
+          .stat-card, .status-section { box-shadow: 0 14px 40px rgba(0,0,0,.18); backdrop-filter: blur(12px); }
+          .stat-card { background: rgba(22,27,34,.82); border-color: rgba(148,163,184,.14); }
+          .btn-primary { box-shadow: 0 8px 24px rgba(0,0,0,.18); }
+          .btn-primary:focus-visible, .btn-secondary:focus-visible { outline: 2px solid #58a6ff; outline-offset: 3px; }
+          .btn-grid { grid-template-columns: 1fr 1fr; }
 
           header { margin-bottom: 28px; }
           header h1 {
@@ -444,13 +469,13 @@ app.get("/tutorial", (req, res) => {
           <div class="step-card">
             <div class="step-header">
               <div class="step-number">3</div>
-              <h2 class="step-title">Deploy on Replit (Free 24/7)</h2>
+              <h2 class="step-title">Deploy your Node.js project</h2>
             </div>
             <ol>
-              <li>Import your GitHub repo into <strong>Replit</strong>.</li>
-              <li>Set the run command to <code>npm start</code>.</li>
-              <li>Hit <strong>Run</strong> — the bot connects automatically.</li>
-              <li>The bot pings itself every 10 minutes to stay alive.</li>
+              <li>Import your GitHub repository into a Node.js host.</li>
+              <li>Set the install command to <code>npm install</code> and run command to <code>npm start</code>.</li>
+              <li>Configure your server details in <code>settings.json</code>. Set <code>DASHBOARD_PASSWORD</code> as a host secret to protect the public dashboard (optional <code>DASHBOARD_USER</code>, default <code>admin</code>).</li>
+              <li>Hosting sleep limits and 24/7 availability depend on your hosting provider; self-ping does not guarantee uptime.</li>
             </ol>
           </div>
 
@@ -989,6 +1014,8 @@ app.post("/stop", (req, res) => {
   if (!botRunning) return res.json({ success: false, msg: "Already stopped" });
 
   botRunning = false;
+  isReconnecting = false;
+  clearBotTimeouts();
 
   if (bot) {
     bot.end();
@@ -1002,8 +1029,9 @@ app.post("/stop", (req, res) => {
 });
 
 app.post("/command", express.json(), (req, res) => {
-  const cmd = (req.body.command || "").trim();
-  if (!cmd) return res.json({ success: false, msg: "Empty command." });
+  const cmd = typeof req.body.command === "string" ? req.body.command.trim() : "";
+  if (!cmd) return res.status(400).json({ success: false, msg: "Empty command." });
+  if (cmd.length > 256) return res.status(400).json({ success: false, msg: "Command is too long (256 characters maximum)." });
 
   addLog(`[Console] > ${cmd}`);
 
@@ -1063,7 +1091,12 @@ app.post("/command", express.json(), (req, res) => {
 
 // FIX: handle port conflict gracefully - try next port if taken
 const server = app.listen(PORT, "0.0.0.0", () => {
-  addLog(`[Server] HTTP server started on port ${server.address().port} `);
+  addLog(`[Server] HTTP server started on port ${server.address().port}`);
+  if (!dashboardPassword) {
+    addLog("[Security] WARNING: dashboard has no password. Set DASHBOARD_PASSWORD in your host environment before making it public.");
+  } else {
+    addLog("[Security] Dashboard Basic Auth is enabled.");
+  }
 });
 server.on("error", (err) => {
   if (err.code === "EADDRINUSE") {
@@ -1185,6 +1218,10 @@ function getReconnectDelay() {
 }
 
 function createBot() {
+  if (!botRunning) {
+    addLog("[Bot] Start skipped because the bot is stopped.");
+    return;
+  }
   if (isReconnecting) {
     addLog("[Bot] Already reconnecting, skipping...");
     return;
@@ -1351,8 +1388,14 @@ function createBot() {
         );
       }
 
-      // ALWAYS reconnect — bot must never leave the server
-      scheduleReconnect();
+      // Reconnect only when the dashboard has not manually stopped the bot.
+      if (botRunning && config.utils["auto-reconnect"] !== false) {
+        scheduleReconnect();
+      } else {
+        isReconnecting = false;
+        clearBotTimeouts();
+        addLog("[Bot] Reconnect skipped (bot stopped or auto-reconnect disabled).");
+      }
     });
 
     bot.on("error", (err) => {
@@ -1369,6 +1412,12 @@ function createBot() {
 
 function scheduleReconnect() {
   clearBotTimeouts();
+
+  if (!botRunning || config.utils["auto-reconnect"] === false) {
+    isReconnecting = false;
+    addLog("[Bot] Auto-reconnect is disabled or bot is stopped.");
+    return;
+  }
 
   // FIX: don't stack reconnect if already waiting
   if (isReconnecting) {
@@ -1446,8 +1495,10 @@ function initializeModules(bot, mcData, defaultMove) {
 
   // ---------- CHAT MESSAGES ----------
   if (config.utils["chat-messages"] && config.utils["chat-messages"].enabled) {
-    const messages = config.utils["chat-messages"].messages;
-    if (config.utils["chat-messages"].repeat) {
+    const messages = Array.isArray(config.utils["chat-messages"].messages)
+      ? config.utils["chat-messages"].messages.filter((m) => typeof m === "string" && m.trim())
+      : [];
+    if (messages.length && config.utils["chat-messages"].repeat) {
       let i = 0;
       addInterval(() => {
         if (bot && botState.connected) {
@@ -1455,8 +1506,8 @@ function initializeModules(bot, mcData, defaultMove) {
           botState.lastActivity = Date.now();
           i = (i + 1) % messages.length;
         }
-      }, config.utils["chat-messages"]["repeat-delay"] * 1000);
-    } else {
+      }, Math.max(10, Number(config.utils["chat-messages"]["repeat-delay"]) || 120) * 1000);
+    } else if (messages.length) {
       messages.forEach((msg, idx) => {
         setTimeout(() => {
           if (bot && botState.connected) bot.chat(msg);
@@ -1741,6 +1792,7 @@ function avoidMobs(bot) {
 // FIX: autoEat - use i.foodPoints directly (mineflayer item property) instead of broken mcData lookup
 function combatModule(bot, mcData) {
   let lastAttackTime = 0;
+  let isEating = false;
   let lockedTarget = null;
   let lockedTargetExpiry = 0;
 
@@ -1793,15 +1845,16 @@ function combatModule(bot, mcData) {
   bot.on("health", () => {
     if (!config.combat["auto-eat"]) return;
     try {
-      if (bot.food < 14) {
+      if (bot.food < 14 && !isEating) {
         const food = bot.inventory
           .items()
           .find((i) => i.foodPoints && i.foodPoints > 0);
         if (food) {
-          bot
-            .equip(food, "hand")
+          isEating = true;
+          bot.equip(food, "hand")
             .then(() => bot.consume())
-            .catch((e) => addLog("[AutoEat] Error:", e.message));
+            .catch((e) => addLog("[AutoEat] Error:", e.message))
+            .finally(() => { isEating = false; });
         }
       }
     } catch (e) {
@@ -2054,13 +2107,21 @@ process.on("unhandledRejection", (reason) => {
   }
 });
 
-process.on("SIGTERM", () => {
-  addLog("[System] SIGTERM received — ignoring, bot will stay alive.");
-});
-
-process.on("SIGINT", () => {
-  addLog("[System] SIGINT received — ignoring, bot will stay alive.");
-});
+let shuttingDown = false;
+function gracefulShutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  addLog(`[System] ${signal} received — shutting down cleanly.`);
+  botRunning = false;
+  isReconnecting = false;
+  clearBotTimeouts();
+  clearAllIntervals();
+  try { if (bot) bot.quit("Host is shutting down"); } catch (_) {}
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 5000).unref();
+}
+process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
+process.on("SIGINT", () => gracefulShutdown("SIGINT"));
 
 // =============================
 //===============================
