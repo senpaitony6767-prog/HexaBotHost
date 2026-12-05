@@ -6,8 +6,8 @@
     "type": "offline"
   },
   "server": {
-    "ip": "172.65.251.209",
-    "port": 24449,
+    "ip": "909090171.aternos.me",
+    "port": 23179,
     "version": "1.21.11",
     "try-creative": false
   },
