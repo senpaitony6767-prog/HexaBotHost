@@ -6,7 +6,7 @@
     "type": "offline"
   },
   "server": {
-    "ip": "hexasmpv1.free.enzonic.com",
+    "ip": "172.65.251.209",
     "port": 24449,
     "version": "1.21.11",
     "try-creative": false
