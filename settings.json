@@ -6,8 +6,8 @@
     "type": "offline"
   },
   "server": {
-    "ip": "909090171.aternos.me",
-    "port": 23179,
+    "ip": "india-03.pingless.org",
+    "port": 25877,
     "version": "1.21.1",
     "try-creative": false
   },
